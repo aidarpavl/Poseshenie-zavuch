@@ -70,6 +70,14 @@ table.pf{width:100%;min-width:660px;font-size:13px;border-collapse:collapse;tabl
 .tg+.tg{border-left:1px solid var(--line)}
 .tg[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 .cap2{font-size:12.5px;color:var(--muted);margin-top:2px}
+.mw{display:inline-flex;align-items:center;gap:4px}
+.mic{flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line-soft);background:var(--label);color:var(--head);cursor:pointer;display:grid;place-items:center;padding:0}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .mic{color:var(--accent)}}
+:root[data-theme="dark"] .mic{color:var(--accent)}
+.mic:hover{background:var(--hover)}
+.mic.on{background:#d1432f;border-color:#d1432f;color:#fff;animation:pl 1s infinite}
+@keyframes pl{50%{opacity:.6}}
+.mic:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .status{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px));background:var(--head);color:#fff;padding:9px 16px;border-radius:20px;font:13.5px var(--ui);max-width:min(560px,calc(100vw - 24px));text-align:center;z-index:50}
 @media (max-width:720px){.sheet{padding:14px 10px 24px}}
 </style>
@@ -197,8 +205,53 @@ function recalc(){
   $('#barN').textContent=s.c===null?'0':fmt(s.c);
 }
 
+const MICSVG='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+function micMsg(m){say(m,6500)}
+function micUi(on,btn){btn.classList.toggle('on',on);if(on)say('🎤 Тыңдап тұрмын… сөйлеңіз',60000);else $('#status').hidden=true}
+
+/* ---------- микрофон (5-қойындыдағы жұмыс істейтін код негізінде) ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let live=null;
+const sepOf=b=>b&&!/\s$/.test(b)?' ':'';
+function micPut(L,txt){
+  let s=txt.replace(/^\s+/,'');
+  if(s&&(L.before.trim()===''||/[.!?]\s*$/.test(L.before)))s=s.charAt(0).toUpperCase()+s.slice(1);
+  const mid=s?sepOf(L.before)+s:'';
+  const tail=mid&&L.after&&!/^\s/.test(L.after)?' ':'';
+  L.cur=L.before+mid;
+  L.el.value=L.cur+tail+L.after;
+  try{L.el.setSelectionRange(L.cur.length,L.cur.length)}catch(e){}
+  L.el.dispatchEvent(new Event('input',{bubbles:true}));
+}
+function micEnd(){if(live){const b=live.btn;live=null;micUi(false,b)}}
+function micStop(){if(!live)return;const L=live;L.want=false;try{L.rec.stop()}catch(e){}micEnd()}
+function micStart(el,btn){
+  if(!SR){micMsg('Браузер дауыс тануды қолдамайды. Chrome немесе Edge қолданыңыз.');return}
+  micStop();
+  const rec=new SR();rec.lang='kk-KZ';rec.continuous=true;rec.interimResults=true;
+  const v=el.value,pos=typeof el.selectionStart==='number'?el.selectionStart:v.length;
+  const L=live={el,btn,rec,before:v.slice(0,pos),after:v.slice(pos),cur:v.slice(0,pos),want:true};
+  rec.onresult=e=>{
+    let fin='',itr='';
+    for(let i=0;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fin+=r[0].transcript;else itr+=r[0].transcript}
+    micPut(L,fin+itr);
+  };
+  rec.onerror=e=>{
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){L.want=false;micMsg('Микрофонға рұқсат берілмеді. Браузердің мекенжай жолындағы микрофон белгісінен рұқсат беріңіз.')}
+    else if(e.error==='language-not-supported'){L.want=false;micMsg('Қазақ тілі бұл браузерде қолжетімсіз.')}
+    else if(e.error==='network'){micMsg('Дауыс тану үшін интернет қажет.')}
+  };
+  rec.onend=()=>{
+    if(live!==L)return;
+    if(L.want){L.before=L.cur;setTimeout(()=>{if(live===L){try{L.rec.start()}catch(x){micEnd()}}},200)}
+    else micEnd();
+  };
+  try{rec.start()}catch(x){live=null;return}
+  micUi(true,btn);
+}
+
 /* ---------- conclusion, date, signature ---------- */
-function dl(id,cls,aria){const i=document.createElement('input');i.type='text';i.className='dl '+cls;i.id='f_'+id;i.autocomplete='off';i.value=state.vals[id]||'';i.setAttribute('aria-label',aria);i.addEventListener('input',()=>{state.vals[id]=i.value;persist()});return i}
+function dl(id,cls,aria){const i=document.createElement('input');i.type='text';i.className='dl '+cls;i.id='f_'+id;i.autocomplete='off';i.value=state.vals[id]||'';i.setAttribute('aria-label',aria);i.addEventListener('input',()=>{state.vals[id]=i.value;persist()});const w=document.createElement('span');w.className='mw';const m=document.createElement('button');m.type='button';m.className='mic';m.innerHTML=MICSVG;m.title='Дауыспен жазу';m.setAttribute('aria-label',aria+': дауыспен жазу');m.addEventListener('click',()=>{if(live&&live.btn===m)micStop();else micStart(i,m)});w.append(i,m);return w}
 const cEl=$('#concl');
 cEl.innerHTML='<div class="cap">Ұсыныстар:</div>';
 const l1=document.createElement('div');l1.className='line';

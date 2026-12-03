@@ -275,40 +275,51 @@ $('#reset').addEventListener('click',()=>{
   state.vals={};state.score={};ALL.forEach(f=>{f.inp.value=''});paint();persist();say('Барлық өрістер тазаланды.');
 });
 
-/* ---------- dictation ---------- */
-let dict=null,target=null,lang='kk',dState='idle';
-function paintMics(){
-  ALL.forEach(f=>{
-    const on=target===f.id&&dState!=='idle';
-    f.mic.classList.toggle('on',on);f.mic.title=on?'Тоқтату':'Дауыспен жазу';
-    f.live.classList.toggle('show',on);
-    if(!on)f.live.textContent='';else if(!f.live.textContent)f.live.textContent=dState==='starting'?'Микрофон қосылуда…':'Тыңдап тұр… айтыңыз';
-  });
+
+/* ---------- микрофон (5-қойындыдағы жұмыс істейтін код негізінде) ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let live=null;
+const sepOf=b=>b&&!/\s$/.test(b)?' ':'';
+function micPut(L,txt){
+  let s=txt.replace(/^\s+/,'');
+  if(s&&(L.before.trim()===''||/[.!?]\s*$/.test(L.before)))s=s.charAt(0).toUpperCase()+s.slice(1);
+  const mid=s?sepOf(L.before)+s:'';
+  const tail=mid&&L.after&&!/^\s/.test(L.after)?' ':'';
+  L.cur=L.before+mid;
+  L.el.value=L.cur+tail+L.after;
+  try{L.el.setSelectionRange(L.cur.length,L.cur.length)}catch(e){}
+  L.el.dispatchEvent(new Event('input',{bubbles:true}));
 }
-function toggleMic(id){
-  if(!dict){say('Дауыспен жазу бұл көріністе қолжетімсіз (Chrome, Edge немесе Claude desktop қосымшасының негізгі терезесі керек). Пернетақтамен теріңіз.',7000);return}
-  if(target===id&&dState!=='idle'){dict.stop().catch(()=>{});return}
-  target=id;paintMics();
-  dict.start(lang?{language:lang}:undefined).catch(e=>{
-    const k=e&&e.code;
-    if(k==='unavailable'&&lang){lang=null;say('Қазақ тілі қолжетімсіз. Микрофонды қайта басыңыз, құрылғы тілі қолданылады.',6500)}
-    else if(k==='not_granted')say('Микрофонға рұқсат берілмеген. Рұқсатты артефакттың Permissions мәзірінен қосыңыз.',6500);
-    else if(k==='rate_limited')say('Тым жиі қосылды. Бір сәттен кейін қайталаңыз.');
-    else if(k!=='dismissed'&&k!=='stopped')say('Микрофон қосылмады. Пернетақтамен теруге болады.');
-    if(dState==='idle')target=null;paintMics();
-  });
+function micEnd(){if(live){const b=live.btn;live=null;micUi(false,b)}}
+function micStop(){if(!live)return;const L=live;L.want=false;try{L.rec.stop()}catch(e){}micEnd()}
+function micStart(el,btn){
+  if(!SR){micMsg('Браузер дауыс тануды қолдамайды. Chrome немесе Edge қолданыңыз.');return}
+  micStop();
+  const rec=new SR();rec.lang='kk-KZ';rec.continuous=true;rec.interimResults=true;
+  const v=el.value,pos=typeof el.selectionStart==='number'?el.selectionStart:v.length;
+  const L=live={el,btn,rec,before:v.slice(0,pos),after:v.slice(pos),cur:v.slice(0,pos),want:true};
+  rec.onresult=e=>{
+    let fin='',itr='';
+    for(let i=0;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)fin+=r[0].transcript;else itr+=r[0].transcript}
+    micPut(L,fin+itr);
+  };
+  rec.onerror=e=>{
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){L.want=false;micMsg('Микрофонға рұқсат берілмеді. Браузердің мекенжай жолындағы микрофон белгісінен рұқсат беріңіз.')}
+    else if(e.error==='language-not-supported'){L.want=false;micMsg('Қазақ тілі бұл браузерде қолжетімсіз.')}
+    else if(e.error==='network'){micMsg('Дауыс тану үшін интернет қажет.')}
+  };
+  rec.onend=()=>{
+    if(live!==L)return;
+    if(L.want){L.before=L.cur;setTimeout(()=>{if(live===L){try{L.rec.start()}catch(x){micEnd()}}},200)}
+    else micEnd();
+  };
+  try{rec.start()}catch(x){live=null;return}
+  micUi(true,btn);
 }
-(async()=>{
-  try{dict=await (window.claude&&window.claude.use?window.claude.use('dictation'):null)}catch(e){dict=null}
-  if(!dict){document.body.classList.add('nomic');return}
-  dict.onState(({state:s})=>{dState=s;if(s==='idle')target=null;paintMics()});
-  dict.onPartial(({text})=>{const f=ALL.find(x=>x.id===target);if(f&&dState!=='idle')f.live.textContent=text||'Тыңдап тұр…'});
-  dict.onFinal(({text})=>{
-    const f=ALL.find(x=>x.id===target);if(!f||!text)return;
-    let v=f.inp.value;v+=v?text:text.replace(/^\s+/,'');
-    f.inp.value=v;state.vals[f.id]=v;persist();
-  });
-})();
+
+function micMsg(m){say(m,6500)}
+function micUi(on,btn){btn.classList.toggle('on',on);if(on)say('🎤 Тыңдап тұрмын… сөйлеңіз',60000);else $('#status').hidden=true}
+function toggleMic(id){const f=ALL.find(x=>x.id===id);if(!f)return;if(live&&live.btn===f.mic)micStop();else micStart(f.inp,f.mic)}
 
 /* ---------- Word (.docx) built from scratch ---------- */
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -376,10 +387,10 @@ $('#save').addEventListener('click',async()=>{
   const btn=$('#save');btn.disabled=true;
   try{
     const data=await buildDocx();
-    const dl=window.claude&&window.claude.use?await window.claude.use('downloads'):null;
-    if(!dl){say('Бұл көріністе файл сақтау қолжетімсіз. Артефактты Claude қосымшасында немесе браузерде ашыңыз.',7000);return}
-    const d=V('date').replace(/[^\p{L}\p{N}.\-]+/g,'_').replace(/^_+|_+$/g,'');
-    await dl.save({filename:'Қосымша_білім_бақылау_парағы'+(d?'_'+d:'')+'.docx',data});
+    const d=V('date').replace(/[^A-Za-z0-9.\-]+/g,'_').replace(/^_+|_+$/g,'');
+    const url=URL.createObjectURL(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
+    const a=document.createElement('a');a.href=url;a.download='bakylau_paragy_qosymsha'+(d?'_'+d:'')+'.docx';
+    document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(()=>URL.revokeObjectURL(url),2000);
     say('Word файлы сақталды.');
   }catch(e){
     if(e&&(e.code==='declined'||e.code==='cancelled'||e.code==='dismissed'))say('Сақтау тоқтатылды.');
