@@ -101,4 +101,3 @@ for tab, (_label, title, url) in zip(tabs, PAGES):
         if source == "local":
             st.caption("GitHub қолжетімсіз, репозиторийдегі жергілікті көшірме көрсетілді.")
         components.html(html, height=height, scrolling=True)
-        st.link_button("GitHub-тағы файл", url)
